@@ -175,7 +175,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   else if(d.act==='suggest')suggest()
   else if(d.act==='csv')saveCsv()
   else if(d.act==='out')signOut('')
-  else if(d.act==='invite'||d.link){try{const r=await api('invites',{method:'POST',body:d.link?{for:d.link}:{}});sheet({step:'invite',url:location.origin+'/#invite='+r.link,days:r.days,name:r.name})}catch(e){say(e.message)}}
+  else if(d.act==='invite'||d.link){try{const r=await api('invites',{method:'POST',body:d.link?{for:d.link}:{}});sheet({step:'invite',url:(r.base||location.origin)+'/#invite='+r.link,days:r.days,name:r.name})}catch(e){say(e.message)}}
   else if(d.act==='device'){try{const r=await api('invites',{method:'POST',body:{for:me}});sheet({step:'device',code:r.code,minutes:r.minutes})}catch(e){say(e.message)}}
   else if(d.act==='people')sheet({step:'people'})
   else if(d.rm){if(!s||s.rm!==d.rm)return sheet({step:'people',rm:d.rm},false);try{const n=names[d.rm];await api('people/'+encodeURIComponent(d.rm),{method:'DELETE'});delete people[d.rm];delete names[d.rm];last='';sheet({step:'people'},false);draw();say('Removed '+(n||'them'))}catch(e){say(e.message)}}

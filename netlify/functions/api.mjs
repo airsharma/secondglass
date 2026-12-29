@@ -129,6 +129,9 @@ async function legacyJoin(req, ctx, store) {
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const inviteKey = (code) => "invite/" + sha("invite:" + code).toString("hex").slice(0, 40);
 
+// Invite links always point at the site's main address, even when the owner is looking at a deploy preview,
+// because preview addresses can sit behind a Netlify login that friends don't have.
+const siteUrl = () => (/^https:\/\/[^/]+$/.test(env("URL")) ? env("URL") : "");
 async function makeInvite(req, me, store) {
   const target = text((await req.json().catch(() => ({}))).for, 24);
   if (target === me.id) {
@@ -140,12 +143,12 @@ async function makeInvite(req, me, store) {
   const link = randomBytes(24).toString("hex");
   if (!target) {
     await store.setJSON(inviteKey(link), { by: me.id, exp: Date.now() + 14 * DAY });
-    return json({ link, days: 14 });
+    return json({ link, days: 14, base: siteUrl() });
   }
   const user = /^[a-f0-9]{24}$/.test(target) ? await store.get("user/" + target, { type: "json" }) : null;
   if (!user) throw new Fail(404, "That person isn't here any more.");
   await store.setJSON(inviteKey(link), { for: target, exp: Date.now() + 7 * DAY });
-  return json({ link, days: 7, name: user.name });
+  return json({ link, days: 7, name: user.name, base: siteUrl() });
 }
 
 async function accept(req, ctx, store) {
