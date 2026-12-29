@@ -20,8 +20,8 @@ Data is kept in Netlify Blobs, which needs no setup. Each person's wines are one
 ## Who can get in
 
 - The owner invites each friend with a one-time link from the Friends tab. The friend opens it, types a name, and is in.
-- To use the app on a second device, or in the Home Screen app after signing in through Safari, open My palate, tap Use on another device, and type the short code on the other device.
-- The owner can remove people, and can make a sign-in link for someone who lost their phone, under My palate, Manage people.
+- To use the app on a second device, or in the Home Screen app after signing in through Safari, open Palate, tap Use on another device, and type the short code on the other device.
+- The owner can remove people, and can make a sign-in link for someone who lost their phone, under Palate, Manage people.
 
 ## Settings (all optional), under the project's environment variables
 
