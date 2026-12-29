@@ -1,11 +1,12 @@
 // Second Glass backend: one Netlify Function that serves everything under /api/.
 // Storage is Netlify Blobs (no setup needed). Settings come from environment variables:
-//   INVITE_CODE        required. The code friends type to get in. Changing it signs everyone out.
+// The first person to open the app becomes its owner. The owner invites people with one-time links
+// and can remove them. Nothing has to be set for sign-in to work.
 //   ANTHROPIC_API_KEY  optional. Turns on label reading, suggestions and price lookup.
 //   CLAUDE_MODEL       optional. Defaults to claude-sonnet-5-6.
 //   AI_DAILY_LIMIT     optional. Claude requests allowed per person per day. Defaults to 60.
 import { getStore } from "@netlify/blobs";
-import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 export const config = { path: "/api/*" };
 
@@ -21,46 +22,172 @@ const sha = (s) => createHash("sha256").update(s).digest();
 
 /* ---------- who is asking ---------- */
 const cleanName = (n) => String(n ?? "").normalize("NFKC").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim().slice(0, 40);
-const userId = (name) => sha("name:" + name.toLowerCase()).toString("hex").slice(0, 24);
-const sign = (id) => createHmac("sha256", "second-glass:" + env("INVITE_CODE")).update(id).digest("hex");
 const same = (a, b) => timingSafeEqual(sha(String(a)), sha(String(b)));
+const DAY = 864e5;
+
+// Sign-in tokens are signed with a random secret the app makes for itself on first use.
+let secretCache = "";
+async function secret(store) {
+  if (secretCache) return secretCache;
+  let value = await store.get("secret");
+  if (!value) {
+    await store.set("secret", randomBytes(32).toString("hex"), { onlyIfNew: true });
+    value = await store.get("secret");
+  }
+  return (secretCache = value);
+}
+const sign = async (store, id) => createHmac("sha256", await secret(store)).update(id).digest("hex");
+const session = async (store, id, name) => ({ id, name, token: id + "." + (await sign(store, id)) });
+const ownerId = async (store) => (await store.get("owner", { type: "json" }))?.id || "";
+
+// Before invite links, people signed in with a shared INVITE_CODE. While that setting is still present,
+// tokens from that time keep working and are swapped for new ones; the first such person becomes the owner.
+const legacyId = (name) => sha("name:" + name.toLowerCase()).toString("hex").slice(0, 24);
+const legacySign = (id) => createHmac("sha256", "second-glass:" + env("INVITE_CODE")).update(id).digest("hex");
 
 async function whoIs(req, store) {
   const [id, sig] = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").split(".");
-  if (!id || !sig || !env("INVITE_CODE") || !/^[a-f0-9]{24}$/.test(id) || !same(sig, sign(id))) throw new Fail(401, "Sign in again.");
+  if (!id || !sig || !/^[a-f0-9]{24}$/.test(id)) throw new Fail(401, "Sign in again.");
+  let old = false;
+  if (!same(sig, await sign(store, id))) {
+    if (!env("INVITE_CODE") || !same(sig, legacySign(id))) throw new Fail(401, "Sign in again.");
+    old = true;
+  }
   const user = await store.get("user/" + id, { type: "json" });
   if (!user) throw new Fail(401, "Sign in again.");
-  return { id, name: user.name };
+  let owner = await ownerId(store);
+  if (old && !owner) {
+    await store.setJSON("owner", { id }, { onlyIfNew: true });
+    owner = await ownerId(store);
+  }
+  return { id, name: user.name, owner: owner === id, fresh: old ? (await session(store, id)).token : "" };
 }
 
-async function join(req, ctx, store) {
-  if (!env("INVITE_CODE")) throw new Fail(503, "This app isn't set up yet: add INVITE_CODE in Netlify, then redeploy.");
+// Slows down guessing: 10 wrong tries per address per 15 minutes.
+async function guard(ctx, store) {
+  const key = "tries/" + sha("ip:" + (ctx?.ip || "unknown")).toString("hex").slice(0, 24);
+  const tries = (await store.get(key, { type: "json" })) || { n: 0, at: 0 };
+  const fresh = Date.now() - tries.at > 15 * 60e3;
+  if (!fresh && tries.n >= 10) throw new Fail(429, "Too many wrong tries. Wait 15 minutes and try again.");
+  return async () => {
+    await store.setJSON(key, { n: fresh ? 1 : tries.n + 1, at: fresh ? Date.now() : tries.at });
+    await sleep(500);
+  };
+}
+
+// What the sign-in screen should show.
+async function hello(store) {
+  if (await ownerId(store)) return json({ mode: "code" });
+  return json({ mode: env("INVITE_CODE") ? "legacy" : "setup" });
+}
+
+// The very first visitor names themselves and becomes the owner.
+async function claim(req, store) {
+  if ((await ownerId(store)) || env("INVITE_CODE")) throw new Fail(403, "This app already has an owner. Ask them for an invite link.");
+  const name = cleanName((await req.json().catch(() => ({}))).name);
+  if (!name) throw new Fail(400, "Type your name.");
+  const id = randomBytes(12).toString("hex");
+  const won = await store.setJSON("owner", { id }, { onlyIfNew: true });
+  if (won?.modified === false) throw new Fail(403, "This app already has an owner. Ask them for an invite link.");
+  await store.setJSON("user/" + id, { name, joined: Date.now() });
+  return json(await session(store, id, name));
+}
+
+// Name plus the old shared code: only until the app has an owner.
+async function legacyJoin(req, ctx, store) {
+  if ((await ownerId(store)) || !env("INVITE_CODE")) throw new Fail(403, "Invite codes are retired. Ask the owner for an invite link.");
   const body = await req.json().catch(() => ({}));
   const name = cleanName(body.name);
   if (!name) throw new Fail(400, "Type your name.");
-
-  // Slow down guessing of the invite code: 10 wrong tries per address per 15 minutes.
-  const gate = "tries/" + sha("ip:" + (ctx?.ip || "unknown")).toString("hex").slice(0, 24);
-  const tries = (await store.get(gate, { type: "json" })) || { n: 0, at: 0 };
-  const fresh = Date.now() - tries.at > 15 * 60e3;
-  if (!fresh && tries.n >= 10) throw new Fail(429, "Too many wrong codes. Wait 15 minutes and try again.");
+  const wrong = await guard(ctx, store);
   if (!same(String(body.code ?? "").trim(), env("INVITE_CODE"))) {
-    await store.setJSON(gate, { n: fresh ? 1 : tries.n + 1, at: fresh ? Date.now() : tries.at });
-    await sleep(500);
+    await wrong();
     throw new Fail(403, "That invite code isn't right.");
   }
-
-  const id = userId(name);
+  const id = legacyId(name);
   const user = await store.get("user/" + id, { type: "json" });
   if (user && !body.confirm) return json({ exists: true, name: user.name });
   if (!user) await store.setJSON("user/" + id, { name, joined: Date.now() });
-  return json({ id, name: user?.name || name, token: id + "." + sign(id) });
+  await store.setJSON("owner", { id }, { onlyIfNew: true });
+  return json(await session(store, id, user?.name || name));
+}
+
+/* ---------- invites ---------- */
+// Three kinds, all single-use and stored only as a hash:
+//   a link for a new friend (owner only, 14 days), a link that signs an existing person back in (owner only, 7 days),
+//   and a short code to sign yourself in on another device (anyone, 15 minutes).
+const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const inviteKey = (code) => "invite/" + sha("invite:" + code).toString("hex").slice(0, 40);
+
+async function makeInvite(req, me, store) {
+  const target = text((await req.json().catch(() => ({}))).for, 24);
+  if (target === me.id) {
+    const code = Array.from(randomBytes(8), (b) => ALPHABET[b % ALPHABET.length]).join("");
+    await store.setJSON(inviteKey(code), { for: me.id, exp: Date.now() + 15 * 60e3 });
+    return json({ code, minutes: 15 });
+  }
+  if (!me.owner) throw new Fail(403, "Only the owner can invite people.");
+  const link = randomBytes(24).toString("hex");
+  if (!target) {
+    await store.setJSON(inviteKey(link), { by: me.id, exp: Date.now() + 14 * DAY });
+    return json({ link, days: 14 });
+  }
+  const user = /^[a-f0-9]{24}$/.test(target) ? await store.get("user/" + target, { type: "json" }) : null;
+  if (!user) throw new Fail(404, "That person isn't here any more.");
+  await store.setJSON(inviteKey(link), { for: target, exp: Date.now() + 7 * DAY });
+  return json({ link, days: 7, name: user.name });
+}
+
+async function accept(req, ctx, store) {
+  const body = await req.json().catch(() => ({}));
+  const raw = String(body.code ?? "").trim();
+  const long = raw.match(/[a-f0-9]{48}/i);
+  const code = long ? long[0].toLowerCase() : raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!code) throw new Fail(400, "Type your sign-in code or paste your invite link.");
+  const wrong = await guard(ctx, store);
+  // Way back in for an owner who has lost every signed-in device: set OWNER_CODE in Netlify, redeploy, type it here.
+  const rescue = env("OWNER_CODE");
+  if (rescue.length >= 8 && same(raw, rescue)) {
+    const id = await ownerId(store);
+    const user = id && (await store.get("user/" + id, { type: "json" }));
+    if (user) return json(await session(store, id, user.name));
+  }
+  const key = inviteKey(code);
+  const invite = await store.get(key, { type: "json" });
+  if (!invite || !(invite.exp > Date.now())) {
+    await wrong();
+    throw new Fail(403, "That link or code has expired or was already used. Ask for a new one.");
+  }
+  if (invite.for) {
+    const user = await store.get("user/" + invite.for, { type: "json" });
+    await store.delete(key);
+    if (!user) throw new Fail(403, "That link or code has expired or was already used. Ask for a new one.");
+    return json(await session(store, invite.for, user.name));
+  }
+  const name = cleanName(body.name);
+  if (!name) return json({ needName: true });
+  const { blobs } = await store.list({ prefix: "user/" });
+  const taken = await Promise.all(blobs.slice(0, 200).map(({ key: k }) => store.get(k, { type: "json" })));
+  if (taken.some((u) => u?.name?.toLowerCase() === name.toLowerCase())) throw new Fail(409, "Someone here already uses that name. Add a last initial.");
+  const id = randomBytes(12).toString("hex");
+  await store.delete(key);
+  await store.setJSON("user/" + id, { name, joined: Date.now(), by: invite.by });
+  return json(await session(store, id, name));
+}
+
+async function removePerson(id, me, store) {
+  if (!me.owner) throw new Fail(403, "Only the owner can remove people.");
+  if (!/^[a-f0-9]{24}$/.test(id) || id === me.id) throw new Fail(400, "You can't remove that person.");
+  await store.delete("user/" + id);
+  await store.delete("list/" + id);
+  return json({ ok: true });
 }
 
 /* ---------- wines ---------- */
 const STYLES = ["red", "white", "rose", "sparkling", "orange", "sweet"];
 const text = (v, max) => (typeof v === "string" || typeof v === "number" ? String(v).slice(0, max) : "");
 const number = (v, max) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n <= max ? n : ""; };
+const pick = (v, allowed) => (allowed.includes(v) ? v : "");
 function cleanWine(w, id) {
   const out = {
     id,
@@ -81,6 +208,12 @@ function cleanWine(w, id) {
     date: /^\d{4}-\d{2}-\d{2}$/.test(w.date || "") ? w.date : "",
     at: Number.isFinite(+w.at) ? +w.at : Date.now(),
     photo: /^[a-f0-9-]{36}$/.test(w.photo || "") ? w.photo : "",
+    // quick take
+    body: pick(w.body, ["light", "bold"]),
+    fruit: pick(w.fruit, ["fruity", "earthy"]),
+    feel: pick(w.feel, ["crisp", "smooth"]),
+    worth: pick(w.worth, ["steal", "fair", "over"]),
+    vibes: Array.isArray(w.vibes) ? w.vibes.slice(0, 10).map((t) => text(t, 30)).filter(Boolean) : [],
   };
   if (["yes", "maybe", "no"].includes(w.tier) && Number.isFinite(+w.rank)) { out.tier = w.tier; out.rank = +w.rank; }
   if (!out.name) throw new Fail(400, "A wine needs a name.");
@@ -108,7 +241,7 @@ async function state(me, store) {
       return { id, name: user?.name || "", wines: Array.isArray(list?.wines) ? list.wines : [] };
     })
   );
-  return json({ me, people, ai: !!env("ANTHROPIC_API_KEY") });
+  return json({ me: { id: me.id, name: me.name, owner: me.owner }, token: me.fresh || undefined, people, ai: !!env("ANTHROPIC_API_KEY") });
 }
 
 /* ---------- photos ---------- */
@@ -205,12 +338,17 @@ export default async (req, ctx) => {
     const [area, arg] = new URL(req.url).pathname.replace(/^\/api\/?/, "").split("/");
     const route = req.method + " " + area;
     const store = db();
-    if (route === "POST join") return await join(req, ctx, store);
+    if (route === "GET hello") return await hello(store);
+    if (route === "POST claim") return await claim(req, store);
+    if (route === "POST join") return await legacyJoin(req, ctx, store);
+    if (route === "POST accept") return await accept(req, ctx, store);
     if (route === "GET photo") return await getPhoto(arg || "", store); // photo addresses are unguessable, so images load without a sign-in header
     const me = await whoIs(req, store);
     if (route === "GET state") return await state(me, store);
     if (route === "POST photo") return await savePhoto(req, me, store);
     if (route === "POST ai") return await ask(arg, req, me, store);
+    if (route === "POST invites") return await makeInvite(req, me, store);
+    if (route === "DELETE people") return await removePerson(arg || "", me, store);
     if (area === "wines" && /^[\w-]{1,64}$/.test(arg || "")) {
       if (req.method === "PUT") {
         const wine = cleanWine(await req.json().catch(() => ({})), arg);
