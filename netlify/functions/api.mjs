@@ -266,6 +266,35 @@ async function hide(req, me, store) {
   return json({ ok: true });
 }
 
+// Notes from testers. Anyone signed in can send one; only the owner can read or delete them.
+async function sendFeedback(req, me, store) {
+  const note = text((await req.json().catch(() => ({}))).text, 2000).trim();
+  if (!note) throw new Fail(400, "Write a note first.");
+  const meter = `fb/${me.id}/${new Date().toISOString().slice(0, 10)}`;
+  const sent = (await store.get(meter, { type: "json" }))?.n || 0;
+  if (sent >= 20) throw new Fail(429, "That's a lot of notes for one day. Try again tomorrow.");
+  await store.setJSON(meter, { n: sent + 1 });
+  await store.setJSON(`feedback/${String(Date.now()).padStart(14, "0")}-${randomBytes(4).toString("hex")}`, { by: me.id, name: me.name, text: note, at: Date.now() });
+  return json({ ok: true });
+}
+async function readFeedback(me, store) {
+  if (!me.owner) throw new Fail(403, "Only the owner can read feedback.");
+  const { blobs } = await store.list({ prefix: "feedback/" });
+  const items = await Promise.all(blobs.slice(-200).map(async ({ key }) => ({ id: key.slice(9), ...((await store.get(key, { type: "json" })) || {}) })));
+  return json({ items: items.filter((f) => f.text).reverse().map(({ id, name, text: t, at }) => ({ id, name, text: t, at })) });
+}
+async function deleteFeedback(id, me, store) {
+  if (!me.owner) throw new Fail(403, "Only the owner can delete feedback.");
+  if (!/^\d{14}-[a-f0-9]{8}$/.test(id)) throw new Fail(404, "Not found.");
+  await store.delete("feedback/" + id);
+  return json({ ok: true });
+}
+async function welcomed(me, store) {
+  const cur = (await store.get("prefs/" + me.id, { type: "json" })) || {};
+  await store.setJSON("prefs/" + me.id, { ...cur, welcomed: true });
+  return json({ ok: true });
+}
+
 async function state(me, store) {
   const { blobs } = await store.list({ prefix: "user/" });
   const people = await Promise.all(
@@ -276,7 +305,17 @@ async function state(me, store) {
     })
   );
   const prefs = await store.get("prefs/" + me.id, { type: "json" });
-  return json({ me: { id: me.id, name: me.name, owner: me.owner }, token: me.fresh || undefined, people, hidden: Array.isArray(prefs?.hidden) ? prefs.hidden : [], ai: !!env("ANTHROPIC_API_KEY") });
+  const owner = await ownerId(store);
+  return json({
+    me: { id: me.id, name: me.name, owner: me.owner },
+    token: me.fresh || undefined,
+    people,
+    hidden: Array.isArray(prefs?.hidden) ? prefs.hidden : [],
+    welcome: !prefs?.welcomed, // show the one-time welcome
+    owner: people.find((p) => p.id === owner)?.name || "",
+    feedback: me.owner ? (await store.list({ prefix: "feedback/" })).blobs.length : undefined,
+    ai: !!env("ANTHROPIC_API_KEY"),
+  });
 }
 
 /* ---------- photos ---------- */
@@ -392,6 +431,10 @@ export default async (req, ctx) => {
     if (route === "POST photo") return await savePhoto(req, me, store);
     if (route === "POST ai") return await ask(arg, req, me, store);
     if (route === "POST hide") return await hide(req, me, store);
+    if (route === "POST welcomed") return await welcomed(me, store);
+    if (route === "POST feedback") return await sendFeedback(req, me, store);
+    if (route === "GET feedback") return await readFeedback(me, store);
+    if (route === "DELETE feedback") return await deleteFeedback(arg || "", me, store);
     if (route === "POST invites") return await makeInvite(req, me, store);
     if (route === "DELETE people") return await removePerson(arg || "", me, store);
     if (area === "wines" && /^[\w-]{1,64}$/.test(arg || "")) {
