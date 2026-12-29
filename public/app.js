@@ -32,13 +32,13 @@ async function api(path,{method='GET',body,raw}={}){let r;
   try{r=await fetch('/api/'+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(raw?{'content-type':'image/jpeg'}:body?{'content-type':'application/json'}:{})},body:raw||(body?JSON.stringify(body):undefined)})}
   catch{throw {offline:true,message:"Can't reach the app. Check your connection."}}
   const d=await r.json().catch(()=>null);
-  if(r.status===401&&!/^(join|hello|accept|claim)$/.test(path)){signOut();throw {signedOut:true,message:'Sign in again.'}}
+  if(r.status===401&&!/^(join|hello|accept|claim)$/.test(path)){signOut(d&&d.why||'unknown');throw {signedOut:true,message:'Sign in again.'}}
   if(!r.ok)throw {status:r.status,message:d?.error||'Something went wrong. Try again.'};
   return d}
 async function put(w){const {score,no,...d}=w;writes++;const r=await api('wines/'+encodeURIComponent(d.id),{method:'PUT',body:d});writes++;
   mine=[...mine.filter(x=>x.id!==d.id),r.wine];people[me]=mine;draw()}
 async function drop(id){writes++;await api('wines/'+encodeURIComponent(id),{method:'DELETE'});writes++;mine=mine.filter(x=>x.id!==id);people[me]=mine;draw()}
-function signOut(){token='';try{localStorage.removeItem('sg-token')}catch{}mine=[];people={};names={};me=null;last='';joinOk='';isOwner=false;if(dlg.open)dlg.close();showGate()}
+function signOut(why){token='';try{localStorage.removeItem('sg-token')}catch{}mine=[];people={};names={};me=null;last='';joinOk='';isOwner=false;if(dlg.open)dlg.close();showGate().then(()=>{if(why&&$('#j-msg'))$('#j-msg').textContent=`This device was signed out (reason: ${why}). Sign in again below.`})}
 let tt;function say(msg,act,fn){toast.innerHTML=`<span>${esc(msg)}</span>${act?`<button>${esc(act)}</button>`:''}`;if(act)toast.querySelector('button').onclick=()=>{toast.classList.remove('on');fn()};try{toast.classList.remove('on')}catch{}toast.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>{try{toast.classList.remove('on')}catch{}},act?7000:3500)}
 const oops=()=>say("That didn't save. Check your connection and try again.");
 
@@ -174,7 +174,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   else if(d.act==='want')start({want:true})
   else if(d.act==='suggest')suggest()
   else if(d.act==='csv')saveCsv()
-  else if(d.act==='out')signOut()
+  else if(d.act==='out')signOut('')
   else if(d.act==='invite'||d.link){try{const r=await api('invites',{method:'POST',body:d.link?{for:d.link}:{}});sheet({step:'invite',url:location.origin+'/#invite='+r.link,days:r.days,name:r.name})}catch(e){say(e.message)}}
   else if(d.act==='device'){try{const r=await api('invites',{method:'POST',body:{for:me}});sheet({step:'device',code:r.code,minutes:r.minutes})}catch(e){say(e.message)}}
   else if(d.act==='people')sheet({step:'people'})

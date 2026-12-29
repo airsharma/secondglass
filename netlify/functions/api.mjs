@@ -25,19 +25,20 @@ const cleanName = (n) => String(n ?? "").normalize("NFKC").replace(/[\u0000-\u00
 const same = (a, b) => timingSafeEqual(sha(String(a)), sha(String(b)));
 const DAY = 864e5;
 
-// Sign-in tokens are signed with a random secret the app makes for itself on first use.
-let secretCache = "";
-async function secret(store) {
-  if (secretCache) return secretCache;
-  let value = await store.get("secret");
-  if (!value) {
-    await store.set("secret", randomBytes(32).toString("hex"), { onlyIfNew: true });
-    value = await store.get("secret");
+// Each sign-in gets its own random key. Only a hash of it is kept, on that person's record, so there is no
+// shared secret to lose or to fall out of step: a token is "<person id>.<key>" and is good while its hash is listed.
+const keyHash = (key) => sha("key:" + key).toString("hex");
+async function session(store, id, name) {
+  const key = randomBytes(24).toString("hex");
+  for (let i = 0; i < 5; i++) {
+    const cur = await store.getWithMetadata("user/" + id, { type: "json" });
+    if (!cur?.data) throw new Fail(401, "Sign in again.");
+    const keys = [...(Array.isArray(cur.data.keys) ? cur.data.keys : []), keyHash(key)].slice(-20); // 20 most recent devices
+    const res = await store.setJSON("user/" + id, { ...cur.data, keys }, { onlyIfMatch: cur.etag });
+    if (res?.modified !== false) return { id, name: name ?? cur.data.name, token: id + "." + key };
   }
-  return (secretCache = value);
+  throw new Fail(409, "Couldn't sign in just now. Try again.");
 }
-const sign = async (store, id) => createHmac("sha256", await secret(store)).update(id).digest("hex");
-const session = async (store, id, name) => ({ id, name, token: id + "." + (await sign(store, id)) });
 const ownerId = async (store) => (await store.get("owner", { type: "json" }))?.id || "";
 
 // Before invite links, people signed in with a shared INVITE_CODE. While that setting is still present,
@@ -45,16 +46,25 @@ const ownerId = async (store) => (await store.get("owner", { type: "json" }))?.i
 const legacyId = (name) => sha("name:" + name.toLowerCase()).toString("hex").slice(0, 24);
 const legacySign = (id) => createHmac("sha256", "second-glass:" + env("INVITE_CODE")).update(id).digest("hex");
 
+// A 401 says why, so a surprise sign-out can be diagnosed from the sign-in screen and the function log.
+function signedOut(why, id) {
+  console.warn("signed out:", why, id || "");
+  const e = new Fail(401, "Sign in again.");
+  e.why = why;
+  return e;
+}
+
 async function whoIs(req, store) {
-  const [id, sig] = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").split(".");
-  if (!id || !sig || !/^[a-f0-9]{24}$/.test(id)) throw new Fail(401, "Sign in again.");
+  const [id, key] = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").split(".");
+  if (!id || !key) throw signedOut("no-token");
+  if (!/^[a-f0-9]{24}$/.test(id)) throw signedOut("bad-token");
+  const user = await store.get("user/" + id, { type: "json" });
+  if (!user) throw signedOut("no-such-person", id);
   let old = false;
-  if (!same(sig, await sign(store, id))) {
-    if (!env("INVITE_CODE") || !same(sig, legacySign(id))) throw new Fail(401, "Sign in again.");
+  if (!(Array.isArray(user.keys) && user.keys.includes(keyHash(key)))) {
+    if (!env("INVITE_CODE") || !same(key, legacySign(id))) throw signedOut("unknown-key", id);
     old = true;
   }
-  const user = await store.get("user/" + id, { type: "json" });
-  if (!user) throw new Fail(401, "Sign in again.");
   let owner = await ownerId(store);
   if (old && !owner) {
     await store.setJSON("owner", { id }, { onlyIfNew: true });
@@ -366,7 +376,7 @@ export default async (req, ctx) => {
     }
     throw new Fail(404, "Not found.");
   } catch (e) {
-    if (e instanceof Fail) return json({ error: e.message }, e.status);
+    if (e instanceof Fail) return json({ error: e.message, why: e.why }, e.status);
     console.error(e);
     return json({ error: "Something went wrong on the server. Try again." }, 500);
   }
