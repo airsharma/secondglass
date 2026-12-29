@@ -70,7 +70,7 @@ async function whoIs(req, store) {
     await store.setJSON("owner", { id }, { onlyIfNew: true });
     owner = await ownerId(store);
   }
-  return { id, name: user.name, owner: owner === id, fresh: old ? (await session(store, id)).token : "" };
+  return { id, name: user.name, owner: owner === id, private: !!user.private && owner !== id, fresh: old ? (await session(store, id)).token : "" };
 }
 
 // Slows down guessing: 10 wrong tries per address per 15 minutes.
@@ -133,7 +133,7 @@ const inviteKey = (code) => "invite/" + sha("invite:" + code).toString("hex").sl
 // because preview addresses can sit behind a Netlify login that friends don't have.
 const siteUrl = () => (/^https:\/\/[^/]+$/.test(env("URL")) ? env("URL") : "");
 async function makeInvite(req, me, store) {
-  const target = text((await req.json().catch(() => ({}))).for, 24);
+  const target = text((await req.clone().json().catch(() => ({}))).for, 24);
   if (target === me.id) {
     const code = Array.from(randomBytes(8), (b) => ALPHABET[b % ALPHABET.length]).join("");
     await store.setJSON(inviteKey(code), { for: me.id, exp: Date.now() + 15 * 60e3 });
@@ -142,8 +142,9 @@ async function makeInvite(req, me, store) {
   if (!me.owner) throw new Fail(403, "Only the owner can invite people.");
   const link = randomBytes(24).toString("hex");
   if (!target) {
-    await store.setJSON(inviteKey(link), { by: me.id, exp: Date.now() + 14 * DAY });
-    return json({ link, days: 14, base: siteUrl() });
+    const body = await req.json().catch(() => ({}));
+    await store.setJSON(inviteKey(link), { by: me.id, exp: Date.now() + 14 * DAY, private: !!body.private });
+    return json({ link, days: 14, base: siteUrl(), private: !!body.private });
   }
   const user = /^[a-f0-9]{24}$/.test(target) ? await store.get("user/" + target, { type: "json" }) : null;
   if (!user) throw new Fail(404, "That person isn't here any more.");
@@ -180,13 +181,31 @@ async function accept(req, ctx, store) {
   }
   const name = cleanName(body.name);
   if (!name) return json({ needName: true });
+  // A name must be unique among the people this person will see. (Checking against people hidden from them
+  // would reveal that a private person of that name exists.)
   const { blobs } = await store.list({ prefix: "user/" });
-  const taken = await Promise.all(blobs.slice(0, 200).map(({ key: k }) => store.get(k, { type: "json" })));
-  if (taken.some((u) => u?.name?.toLowerCase() === name.toLowerCase())) throw new Fail(409, "Someone here already uses that name. Add a last initial.");
+  const owner = await ownerId(store);
+  const others = await Promise.all(blobs.slice(0, 200).map(async ({ key: k }) => ({ id: k.slice(5), user: await store.get(k, { type: "json" }) })));
+  const clash = others.some(({ id: other, user }) => user?.name?.toLowerCase() === name.toLowerCase() && (invite.private ? other === owner : !user.private || other === owner));
+  if (clash) throw new Fail(409, "Someone here already uses that name. Add a last initial.");
   const id = randomBytes(12).toString("hex");
   await store.delete(key);
-  await store.setJSON("user/" + id, { name, joined: Date.now(), by: invite.by });
+  await store.setJSON("user/" + id, { name, joined: Date.now(), by: invite.by, ...(invite.private ? { private: true } : {}) });
   return json(await session(store, id, name));
+}
+
+// The owner can keep a person private: they see only the owner, and only the owner sees them.
+async function setPrivate(id, req, me, store) {
+  if (!me.owner) throw new Fail(403, "Only the owner can change this.");
+  if (!/^[a-f0-9]{24}$/.test(id) || id === me.id) throw new Fail(400, "You can't change that person.");
+  const on = !!(await req.json().catch(() => ({}))).private;
+  for (let i = 0; i < 5; i++) {
+    const cur = await store.getWithMetadata("user/" + id, { type: "json" });
+    if (!cur?.data) throw new Fail(404, "That person isn't here any more.");
+    const res = await store.setJSON("user/" + id, { ...cur.data, private: on }, { onlyIfMatch: cur.etag });
+    if (res?.modified !== false) return json({ private: on });
+  }
+  throw new Fail(409, "Couldn't save just now. Try again.");
 }
 
 async function removePerson(id, me, store) {
@@ -306,18 +325,25 @@ async function welcomed(me, store) {
 }
 
 async function state(me, store) {
-  const { blobs } = await store.list({ prefix: "user/" });
-  const people = await Promise.all(
-    blobs.slice(0, 200).map(async ({ key }) => {
-      const id = key.slice(5);
-      const [user, list] = await Promise.all([store.get(key, { type: "json" }), store.get("list/" + id, { type: "json" })]);
-      return { id, name: user?.name || "", wines: Array.isArray(list?.wines) ? list.wines : [] };
-    })
-  );
-  const prefs = await store.get("prefs/" + me.id, { type: "json" });
   const owner = await ownerId(store);
+  // Who may see whom: the owner sees everyone; a private person and the owner see each other and nobody else
+  // sees the private person; everyone else sees the whole group. Hidden people's wines never leave the server.
+  const visible = (id, user) => me.owner || id === me.id || (me.private ? id === owner : !user?.private || id === owner);
+  const { blobs } = await store.list({ prefix: "user/" });
+  const people = (
+    await Promise.all(
+      blobs.slice(0, 200).map(async ({ key }) => {
+        const id = key.slice(5);
+        const user = await store.get(key, { type: "json" });
+        if (!user || !visible(id, user)) return null;
+        const list = await store.get("list/" + id, { type: "json" });
+        return { id, name: user.name || "", wines: Array.isArray(list?.wines) ? list.wines : [], private: me.owner && user.private && id !== owner ? true : undefined };
+      })
+    )
+  ).filter(Boolean);
+  const prefs = await store.get("prefs/" + me.id, { type: "json" });
   return json({
-    me: { id: me.id, name: me.name, owner: me.owner },
+    me: { id: me.id, name: me.name, owner: me.owner, private: me.private || undefined },
     token: me.fresh || undefined,
     people,
     hidden: Array.isArray(prefs?.hidden) ? prefs.hidden : [],
@@ -447,6 +473,7 @@ export default async (req, ctx) => {
     if (route === "DELETE feedback") return await deleteFeedback(arg || "", me, store);
     if (route === "POST invites") return await makeInvite(req, me, store);
     if (route === "DELETE people") return await removePerson(arg || "", me, store);
+    if (route === "POST people") return await setPrivate(arg || "", req, me, store);
     if (area === "wines" && /^[\w-]{1,64}$/.test(arg || "")) {
       if (req.method === "PUT") {
         const wine = cleanWine(await req.json().catch(() => ({})), arg);
