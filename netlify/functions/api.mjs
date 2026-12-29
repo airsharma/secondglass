@@ -201,6 +201,7 @@ async function removePerson(id, me, store) {
 const STYLES = ["red", "white", "rose", "sparkling", "orange", "sweet"];
 const text = (v, max) => (typeof v === "string" || typeof v === "number" ? String(v).slice(0, max) : "");
 const number = (v, max) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n <= max ? n : ""; };
+const outOfTen = (v) => (v === "" || v == null || !Number.isFinite(+v) || +v < 0 || +v > 10 ? "" : Math.round(+v));
 const pick = (v, allowed) => (allowed.includes(v) ? v : "");
 function cleanWine(w, id) {
   const out = {
@@ -222,8 +223,14 @@ function cleanWine(w, id) {
     date: /^\d{4}-\d{2}-\d{2}$/.test(w.date || "") ? w.date : "",
     at: Number.isFinite(+w.at) ? +w.at : Date.now(),
     photo: /^[a-f0-9-]{36}$/.test(w.photo || "") ? w.photo : "",
-    // quick take
-    body: pick(w.body, ["light", "bold"]),
+    // your take (sliders, 0 to 10) and the wine's typical style
+    look: outOfTen(w.look),
+    nose: outOfTen(w.nose),
+    taste: outOfTen(w.taste),
+    deal: outOfTen(w.deal), // worth the price
+    guess: w.guess === "" || w.guess == null || !Number.isFinite(+w.guess) || +w.guess < 0 || +w.guess > 10 ? "" : Math.round(+w.guess * 10) / 10, // predicted score, for wines not yet tried
+    times: Number.isInteger(+w.times) && +w.times > 1 && +w.times < 10000 ? +w.times : "", // bottles had, when more than one
+    body: pick(w.body, ["light", "medium", "bold"]),
     fruit: pick(w.fruit, ["fruity", "earthy"]),
     feel: pick(w.feel, ["crisp", "smooth"]),
     worth: pick(w.worth, ["steal", "fair", "over"]),
@@ -275,13 +282,22 @@ async function getPhoto(id, store) {
 }
 
 /* ---------- Claude ---------- */
-const SHAPE = '{"name":"cuvée or wine name without producer or year","producer":"","vintage":"4-digit year or empty","style":"red|white|rose|sparkling|orange|sweet","grape":"","region":"Region, Country"}';
+const SHAPE = '{"name":"cuvée or wine name without producer or year","producer":"","vintage":"4-digit year or empty","style":"red|white|rose|sparkling|orange|sweet","grape":"","region":"Region, Country","body":"light|medium|bold","fruit":"fruity|earthy","feel":"crisp|smooth"}';
+const STYLE_NOTE = " body, fruit and feel say how this wine typically tastes; use an empty string for any you are unsure of.";
 const PROMPTS = {
   label: () => ({
-    prompt: `Read this wine label. Reply with JSON only: ${SHAPE}. Use an empty string for anything the label does not show and you cannot be sure of.`,
+    prompt: `Read this wine label. Reply with JSON only: ${SHAPE}. Use an empty string for anything the label does not show and you cannot be sure of.${STYLE_NOTE}`,
   }),
   fill: (b) => ({
-    prompt: `Identify this wine: ${JSON.stringify([text(b.name, 140), text(b.producer, 140), text(b.vintage, 4)])}. Reply with JSON only: ${SHAPE}. Use an empty string for anything you are not sure of. Never guess a vintage.`,
+    prompt: `Identify this wine: ${JSON.stringify([text(b.name, 140), text(b.producer, 140), text(b.vintage, 4)])}. Reply with JSON only: ${SHAPE}. Use an empty string for anything you are not sure of. Never guess a vintage.${STYLE_NOTE}`,
+  }),
+  predict: (b) => ({
+    max: 300,
+    prompt: `Predict how this person would score a wine they have not tried.\nTheir rankings, out of 10:\n${text(b.list, 8000) || "none yet"}\nThe wine (producer, name, vintage, grape, region, colour): ${JSON.stringify((Array.isArray(b.wine) ? b.wine : []).slice(0, 6).map((v) => text(v, 140)))}.\nReply with JSON only: {"guess":8.1,"why":"one plain sentence tied to their rankings"}. guess is your predicted score out of 10 for them, to one decimal. If they have fewer than three rankings, go by the wine's general reputation and say so.`,
+  }),
+  style: (b) => ({
+    max: 100,
+    prompt: `How does this wine typically taste? Wine (producer, name, vintage, grape, region, colour): ${JSON.stringify([text(b.producer, 140), text(b.name, 140), text(b.vintage, 4), text(b.grape, 140), text(b.region, 140), text(b.style, 20)])}. Reply with JSON only: {"body":"light|medium|bold","fruit":"fruity|earthy","feel":"crisp|smooth"}. Use an empty string for any you are unsure of.`,
   }),
   price: (b) => ({
     search: true,
