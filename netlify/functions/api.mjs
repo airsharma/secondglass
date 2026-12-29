@@ -156,8 +156,9 @@ async function accept(req, ctx, store) {
   if (!code) throw new Fail(400, "Type your sign-in code or paste your invite link.");
   const wrong = await guard(ctx, store);
   // Way back in for an owner who has lost every signed-in device: set OWNER_CODE in Netlify, redeploy, type it here.
-  const rescue = env("OWNER_CODE");
-  if (rescue.length >= 8 && same(raw, rescue)) {
+  const loose = (v) => v.normalize("NFKC").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim().toLowerCase(); // forgiving of capitals and spacing
+  const rescue = loose(env("OWNER_CODE"));
+  if (rescue.length >= 8 && same(loose(raw), rescue)) {
     const id = await ownerId(store);
     const user = id && (await store.get("user/" + id, { type: "json" }));
     if (user) return json(await session(store, id, user.name));
