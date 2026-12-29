@@ -277,11 +277,21 @@ async function sendFeedback(req, me, store) {
   await store.setJSON(`feedback/${String(Date.now()).padStart(14, "0")}-${randomBytes(4).toString("hex")}`, { by: me.id, name: me.name, text: note, at: Date.now() });
   return json({ ok: true });
 }
+// Each note's key starts with the time it was sent, so unread ones can be counted without opening them.
+async function feedbackCount(prefs, store) {
+  const { blobs } = await store.list({ prefix: "feedback/" });
+  const seen = +prefs?.fbSeen || 0;
+  return { total: blobs.length, unread: blobs.filter(({ key }) => +key.slice(9, 23) > seen).length };
+}
 async function readFeedback(me, store) {
   if (!me.owner) throw new Fail(403, "Only the owner can read feedback.");
   const { blobs } = await store.list({ prefix: "feedback/" });
   const items = await Promise.all(blobs.slice(-200).map(async ({ key }) => ({ id: key.slice(9), ...((await store.get(key, { type: "json" })) || {}) })));
-  return json({ items: items.filter((f) => f.text).reverse().map(({ id, name, text: t, at }) => ({ id, name, text: t, at })) });
+  // Opening the inbox marks everything as read; notes that arrived since the last visit come back flagged as new.
+  const prefs = (await store.get("prefs/" + me.id, { type: "json" })) || {};
+  const seen = +prefs.fbSeen || 0;
+  await store.setJSON("prefs/" + me.id, { ...prefs, fbSeen: Date.now() });
+  return json({ items: items.filter((f) => f.text).reverse().map(({ id, name, text: t, at }) => ({ id, name, text: t, at, fresh: at > seen })) });
 }
 async function deleteFeedback(id, me, store) {
   if (!me.owner) throw new Fail(403, "Only the owner can delete feedback.");
@@ -313,7 +323,7 @@ async function state(me, store) {
     hidden: Array.isArray(prefs?.hidden) ? prefs.hidden : [],
     welcome: !prefs?.welcomed, // show the one-time welcome
     owner: people.find((p) => p.id === owner)?.name || "",
-    feedback: me.owner ? (await store.list({ prefix: "feedback/" })).blobs.length : undefined,
+    feedback: me.owner ? await feedbackCount(prefs, store) : undefined,
     ai: !!env("ANTHROPIC_API_KEY"),
   });
 }
