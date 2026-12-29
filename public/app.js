@@ -10,7 +10,7 @@ $('#regions').innerHTML=['Bordeaux, France','Burgundy, France','Champagne, Franc
 
 /* ---------- state ---------- */
 let S={tab:'list',q:'',style:'',sort:'rank',sheet:null,occ:''};
-let mine=[],people={},names={},me=null,myName='',assets=null,sample=null,canPic=false,mode='wait',slow=false,joinOk='',last='',writes=0,isOwner=false,gate='code',pending='';
+let mine=[],people={},names={},me=null,myName='',assets=null,sample=null,canPic=false,mode='wait',slow=false,joinOk='',last='',writes=0,isOwner=false,gate='code',pending='',hidden=[];
 let canWeb=false,shotUrl='',shot=null,menuPic=null,picks=null,busy='',friend=null;
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
@@ -63,10 +63,10 @@ next(){if(mode==='wait')return head('Try next')+connecting();const w=wants(mine)
 friends(){if(mode==='wait')return head('Friends')+connecting();const ids=Object.keys(people).filter(i=>i!==me&&people[i].length);
   if(!ids.length)return head('Friends')+`<div class="empty">${I('users','big')}<h2>Explore wines with friends</h2><p class="dim">${isOwner?'Invite a friend with a link. Their rankings':"When friends join, their rankings"} show up here with how closely your tastes match.</p>${inv()}<p class="small dim">Everyone who joins can see your wines and notes.</p></div>`;
   const nm=i=>esc(names[i]||'Someone'),feed=ids.flatMap(i=>ranked(people[i]).map(w=>({...w,by:i}))).sort((a,b)=>b.at-a.at).slice(0,30);
-  const seen=new Set(mine.map(key)),favs=ids.flatMap(i=>{const m=match(people[i])??50;return ranked(people[i]).filter(w=>w.tier==='yes').map(w=>({...w,by:i,m}))}).sort((a,b)=>b.score*(50+b.m)-a.score*(50+a.m)).filter(w=>{const k=key(w);if(seen.has(k))return false;seen.add(k);return true}).slice(0,6);
+  const got=[...mine],favs=ids.flatMap(i=>{const m=match(people[i])??50;return ranked(people[i]).filter(w=>w.tier==='yes').map(w=>({...w,by:i,m}))}).sort((a,b)=>b.score*(50+b.m)-a.score*(50+a.m)).filter(w=>{if(hidden.includes(key(w))||got.some(x=>same(x,w)))return false;got.push(w);return true}).slice(0,6);
   return head('Friends')+(isOwner?`<div class="pad" style="padding-bottom:0">${inv()}</div>`:'')+`<div class="pad" style="padding-bottom:4px"><h2>Taste match</h2></div>`+ids.map(i=>{const m=match(people[i]);return `<button class="row n" data-friend="${esc(i)}">${glass(ranked(people[i])[0]||people[i][0],m==null?'':m)}<span><b>${nm(i)}</b><span class="dim small">${m==null?'No wines in common yet':m+'% match'}</span></span><span class="dim small">${people[i].filter(w=>w.tier).length} ranked</span></button>`}).join('')+
-  (favs.length?`<div class="pad" style="padding-bottom:4px"><h2>Favorites you haven't tried</h2></div>`+favs.map(w=>`<div class="row n">${glass(w,f1(w.score))}<span><b>${esc(title(w))}</b><span class="dim small">${nm(w.by)}'s number ${w.no}</span><span class="dim small clip">${esc(sub(w))}</span></span><button class="chip" data-copy="${esc(w.by)}|${esc(w.id)}" aria-label="Save ${esc(w.name)} to try">Save</button></div>`).join(''):'')+
-  `<div class="pad" style="padding-bottom:4px"><h2>Latest pours</h2></div>`+feed.map(w=>`<div class="row n">${glass(w,f1(w.score))}<span><b>${esc(title(w))}</b><span class="dim small">${nm(w.by)}, ${esc(day(w.date))}</span>${w.note?`<span class="small clip">${esc(w.note)}</span>`:''}</span><button class="chip" data-copy="${esc(w.by)}|${esc(w.id)}" aria-label="Save ${esc(w.name)} to try">Save</button></div>`).join('')},
+  (favs.length?`<div class="pad" style="padding-bottom:4px"><h2>Favorites you haven't tried</h2></div>`+favs.map(w=>`<div class="row n">${glass(w,f1(w.score))}<span><b>${esc(title(w))}</b><span class="dim small">${nm(w.by)}'s number ${w.no}</span><span class="dim small clip">${esc(sub(w))}</span></span><span class="acts"><button class="chip ic" data-copy="${esc(w.by)}|${esc(w.id)}" aria-label="Save ${esc(w.name)} to try">${I('bookmark-simple')}</button><button class="chip ic" data-hide="${esc(key(w))}" aria-label="Hide ${esc(w.name)}">${I('x')}</button></span></div>`).join(''):'')+
+  `<div class="pad" style="padding-bottom:4px"><h2>Latest pours</h2></div>`+feed.map(w=>`<div class="row n">${glass(w,f1(w.score))}<span><b>${esc(title(w))}</b><span class="dim small">${nm(w.by)}, ${esc(day(w.date))}</span>${w.note?`<span class="small clip">${esc(w.note)}</span>`:''}</span><button class="chip ic" data-copy="${esc(w.by)}|${esc(w.id)}" aria-label="Save ${esc(w.name)} to try">${I('bookmark-simple')}</button></div>`).join('')},
 taste(){if(mode==='wait')return head('My taste')+connecting();const r=ranked(mine);if(r.length<3)return head('My taste')+`<div class="empty">${I('chart-bar','big')}<h2>Rank ${3-r.length} more to see your taste</h2><p class="dim">Your favorite grapes, regions and price range show up here.</p><button class="btn" data-act="log">Log a wine</button>${dl()}</div>`;
   const avg=a=>a.reduce((s,w)=>s+w.score,0)/a.length,by=k=>{const m=new Map;r.forEach(w=>{const v=k(w);if(v)m.set(v,[...(m.get(v)||[]),w])});return [...m].map(([n,a])=>({n,c:a.length,s:avg(a)}))};
   const bars=(h,d)=>d.length?`<section class="pad"><h2>${h}</h2><div class="bars">${d.map(x=>`<div class="bar"><div><span>${esc(x.n)} <span class="dim small">${x.c} ${x.c===1?'wine':'wines'}</span></span><span>${f1(x.s)}</span></div><i style="width:${Math.max(2,x.s*10)}%"></i></div>`).join('')}</div></section>`:'';
@@ -102,16 +102,22 @@ function csv(){const cell=v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;
   const rows=[...ranked(mine),...wants(mine)].map(w=>[w.no||'',w.tier?f1(w.score):'',w.tier?TIER[w.tier].t:'Want to try',w.name,w.producer,w.vintage,STY[w.style]||'',w.grape,w.region,w.market,w.marketBy,w.marketUrl,w.price,w.crowd,w.crowdBy,w.date,w.times||(w.tier?1:''),w.body,w.fruit,w.feel,(w.vibes||[]).join('; '),has(sval(w,'deal'))?sval(w,'deal'):'',(w.tags||[]).join('; '),w.note]);
   return '\ufeff'+[['Rank','My score','Second glass?','Wine','Producer','Vintage','Style','Grape','Region','Typical price ($)','Price source','Price link','Price paid ($)','Crowd rating (of 5)','Rating source','Tasted on','Times had','Light or bold','Fruity or earthy','Crisp or smooth','Good for','Worth the price (0-10)','Flavors','Notes'],...rows].map(r=>r.map(cell).join(',')).join('\r\n')}
 const note=()=>'';
-const key=w=>(w.producer+' '+w.name).toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g,' ').trim();
-// The same wine on someone's list: yours, or a friend's.
-const mineHit=w=>{const k=key(w);return k?ranked(mine).find(x=>key(x)===k):null};
-const known=w=>{const k=key(w),m=mineHit(w),f=k?Object.keys(people).filter(i=>i!==me).map(i=>[i,ranked(people[i]).find(x=>key(x)===k)]).filter(x=>x[1]):[];
+const key=w=>((w.producer||'')+' '+(w.name||'')).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+// Two entries are the same wine if their producer-and-name words match, forgiving typos ("Rombaur" and "Rombauer"),
+// accents, word order, a repeated producer, the vintage, and filler words like "domaine" or "winery".
+const STOP=new Set('the de du des la le les di del della da do dos el y et and e domaine chateau winery wines wine vineyards vineyard estate estates cellars cellar bodega bodegas tenuta cantina weingut cave caves maison'.split(' ')),tokCache=new WeakMap;
+const toks=w=>{let t=tokCache.get(w);if(!t){t=[...new Set(key(w).split(' ').filter(x=>x&&!STOP.has(x)&&!/^(19|20)\d\d$/.test(x)))];tokCache.set(w,t)}return t};
+function lev(a,b){if(Math.abs(a.length-b.length)>2)return 3;let p=[...Array(b.length+1).keys()],q=null;for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++){c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]!==b[j-1]));if(q&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])c[j]=Math.min(c[j],q[j-2]+1)}q=p;p=c}return p[b.length]} // swapped neighbours count as one slip
+const tokEq=(a,b)=>a===b||(Math.min(a.length,b.length)>=4&&lev(a,b)<=(Math.max(a.length,b.length)>=8?2:1));
+function same(a,b){const A=toks(a),B=toks(b);if(!A.length||!B.length)return false;const [S,L]=A.length<=B.length?[A,B]:[B,A];return S.every(x=>L.some(y=>tokEq(x,y)))&&(L.length===S.length||(S.length>=2&&L.length-S.length<=1))}
+const mineHit=w=>ranked(mine).find(x=>same(x,w))||null;
+const known=w=>{const m=mineHit(w),f=Object.keys(people).filter(i=>i!==me).map(i=>[i,ranked(people[i]).find(x=>same(x,w))]).filter(x=>x[1]);
   return (m?`<p>You gave it ${f1(m.score)}, number ${m.no} on your list</p>`:'')+f.map(([i,x])=>`<p>${esc(names[i]||'A friend')} gave it ${f1(x.score)}</p>`).join('')};
 const guessed=(w,g)=>glass(w,has(g)?f1(+g):'').replace('class="sc','class="sc guess');
 const mkText=w=>w.market?`Typical price $${w.market}${w.marketBy?' on '+w.marketBy:''}`:'';
 const listText=()=>{const r=ranked(mine);return (r.length>50?[...r.slice(0,35),...r.slice(-15)]:r).map(w=>`${f1(w.score)} ${title(w)}; ${sub(w)}; ${w.style}; $${w.price||w.market||'?'}; ${[w.body,w.fruit,w.feel,...(w.tags||[])].filter(Boolean).join('/')}`).join('\n')};
 const toPicks=out=>(Array.isArray(out?.picks)?out.picks:[]).slice(0,3).map(p=>({name:str(p.name)||'Unnamed wine',producer:str(p.producer),vintage:str(p.vintage),style:STY[p.style]?p.style:'red',grape:str(p.grape),region:str(p.region),why:String(p.why||'').slice(0,300),guess:isFinite(+p.guess)&&p.guess!==''&&p.guess!=null?Math.min(10,Math.max(0,+p.guess)):null}));
-function match(o){const m=new Map(ranked(mine).map(w=>[key(w),w.score])),d=ranked(o).filter(w=>m.has(key(w))).map(w=>Math.abs(w.score-m.get(key(w))));return d.length?Math.round(100-d.reduce((a,b)=>a+b,0)/d.length*10):null}
+function match(o){const r=ranked(mine),d=ranked(o).map(w=>[w,r.find(x=>same(x,w))]).filter(x=>x[1]).map(([w,x])=>Math.abs(w.score-x.score));return d.length?Math.round(100-d.reduce((a,b)=>a+b,0)/d.length*10):null}
 const GATE={
 setup:['Set up Second Glass',"You're the first one here, so you're the owner. You invite friends with a link and can remove them later.",'<label class="f">Your name<input id="j-name" autocomplete="given-name" maxlength="40" required></label>','Start'],
 legacy:['Sign in','Sign in once more with your name and invite code. After this the code is retired and friends join with a link from you.','<label class="f">Your name<input id="j-name" autocomplete="given-name" maxlength="40" required></label><label class="f">Invite code<input id="j-code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>','Sign in'],
@@ -231,6 +237,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   else if(d.act==='suggest')suggest()
   else if(d.act==='csv')saveCsv()
   else if(d.act==='sharetop')card()
+  else if(d.hide){const k=d.hide,send=undo=>{writes++;return api('hide',{method:'POST',body:{key:k,undo}}).then(()=>{writes++},()=>{writes++;oops()})};hidden=[...hidden,k];draw();send(false);say('Hidden from your favorites','Undo',()=>{hidden=hidden.filter(x=>x!==k);draw();send(true)})}
   else if(d.again)again(d.again)
   else if(d.act==='out')signOut('')
   else if(d.act==='invite'||d.link){try{const r=await api('invites',{method:'POST',body:d.link?{for:d.link}:{}});sheet({step:'invite',url:(r.base||location.origin)+'/#invite='+r.link,days:r.days,name:r.name})}catch(e){say(e.message)}}
@@ -292,7 +299,7 @@ document.addEventListener('submit',async e=>{e.preventDefault();if(e.target.id!=
 /* ---------- loading and staying in sync ---------- */
 async function load(){const w=writes,d=await api('state');if(w!==writes||!token)return;
   const j=JSON.stringify(d);if(j===last&&mode==='cloud')return;last=j;
-  if(d.token){token=d.token;try{localStorage.setItem('sg-token',token)}catch{}}me=d.me.id;myName=d.me.name;isOwner=!!d.me.owner;people={};names={};for(const p of d.people){people[p.id]=p.wines;names[p.id]=p.name}
+  if(d.token){token=d.token;try{localStorage.setItem('sg-token',token)}catch{}}me=d.me.id;myName=d.me.name;isOwner=!!d.me.owner;hidden=Array.isArray(d.hidden)?d.hidden:[];people={};names={};for(const p of d.people){people[p.id]=p.wines;names[p.id]=p.name}
   mine=people[me]||[];people[me]=mine;sample=d.ai||null;canPic=canWeb=!!d.ai;assets=true;mode='cloud';draw()}
 const refresh=()=>{if(token&&mode!=='join'&&!document.hidden&&!dlg.open&&!busy)load().catch(()=>{})};
 document.addEventListener('visibilitychange',refresh);setInterval(refresh,60000);

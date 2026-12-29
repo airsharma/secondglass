@@ -194,6 +194,7 @@ async function removePerson(id, me, store) {
   if (!/^[a-f0-9]{24}$/.test(id) || id === me.id) throw new Fail(400, "You can't remove that person.");
   await store.delete("user/" + id);
   await store.delete("list/" + id);
+  await store.delete("prefs/" + id);
   return json({ ok: true });
 }
 
@@ -253,6 +254,18 @@ async function changeList(store, id, change) {
   throw new Fail(409, "Couldn't save just now. Try again.");
 }
 
+// Wines a person has dismissed from "Favorites you haven't tried".
+async function hide(req, me, store) {
+  const body = await req.json().catch(() => ({}));
+  const k = text(body.key, 200).trim();
+  if (!k) throw new Fail(400, "Nothing to hide.");
+  const cur = (await store.get("prefs/" + me.id, { type: "json" })) || {};
+  const hidden = (Array.isArray(cur.hidden) ? cur.hidden : []).filter((x) => x !== k);
+  if (!body.undo) hidden.push(k);
+  await store.setJSON("prefs/" + me.id, { ...cur, hidden: hidden.slice(-500) });
+  return json({ ok: true });
+}
+
 async function state(me, store) {
   const { blobs } = await store.list({ prefix: "user/" });
   const people = await Promise.all(
@@ -262,7 +275,8 @@ async function state(me, store) {
       return { id, name: user?.name || "", wines: Array.isArray(list?.wines) ? list.wines : [] };
     })
   );
-  return json({ me: { id: me.id, name: me.name, owner: me.owner }, token: me.fresh || undefined, people, ai: !!env("ANTHROPIC_API_KEY") });
+  const prefs = await store.get("prefs/" + me.id, { type: "json" });
+  return json({ me: { id: me.id, name: me.name, owner: me.owner }, token: me.fresh || undefined, people, hidden: Array.isArray(prefs?.hidden) ? prefs.hidden : [], ai: !!env("ANTHROPIC_API_KEY") });
 }
 
 /* ---------- photos ---------- */
@@ -377,6 +391,7 @@ export default async (req, ctx) => {
     if (route === "GET state") return await state(me, store);
     if (route === "POST photo") return await savePhoto(req, me, store);
     if (route === "POST ai") return await ask(arg, req, me, store);
+    if (route === "POST hide") return await hide(req, me, store);
     if (route === "POST invites") return await makeInvite(req, me, store);
     if (route === "DELETE people") return await removePerson(arg || "", me, store);
     if (area === "wines" && /^[\w-]{1,64}$/.test(arg || "")) {
