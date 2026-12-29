@@ -1,0 +1,9 @@
+{
+  "name": "Second Glass",
+  "short_name": "Second Glass",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6bdb7",
+  "theme_color": "#f6bdb7",
+  "icons": [{ "src": "/icon.png", "sizes": "512x512", "type": "image/png" }]
+}
