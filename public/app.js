@@ -72,13 +72,22 @@ friends(){if(mode==='wait')return head('Friends')+connecting();const ids=Object.
   `<div class="pad" style="padding-bottom:4px"><h2>Latest pours</h2></div>`+feed.map(w=>`<div class="row n">${glass(w,f1(w.score))}<span><b>${esc(title(w))}</b><span class="dim small">${nm(w.by)}, ${esc(day(w.date))}</span>${w.note?`<span class="small clip">${esc(w.note)}</span>`:''}</span><button class="chip ic" data-copy="${esc(w.by)}|${esc(w.id)}" aria-label="Save ${esc(w.name)} to try">${I('bookmark-simple')}</button></div>`).join('')},
 taste(){if(mode==='wait')return head('Palate')+connecting();const r=ranked(mine);if(r.length<3)return head('Palate')+`<div class="empty">${I('palette','big')}<h2>Rank ${3-r.length} more to see your taste</h2><p class="dim">Your favorite grapes, regions and price range show up here.</p><button class="btn" data-act="log">Log a wine</button></div>`;
   const avg=a=>a.reduce((s,w)=>s+w.score,0)/a.length,by=k=>{const m=new Map;r.forEach(w=>{const v=k(w);if(v)m.set(v,[...(m.get(v)||[]),w])});return [...m].map(([n,a])=>({n,c:a.length,s:avg(a)}))};
-  const bars=(h,d)=>d.length?`<section class="pad"><h2>${h}</h2><div class="bars">${d.map(x=>`<div class="bar"><div><span>${esc(x.n)} <span class="dim small">${x.c} ${x.c===1?'wine':'wines'}</span></span><span>${f1(x.s)}</span></div><i style="width:${Math.max(2,x.s*10)}%"></i></div>`).join('')}</div></section>`:'';
+  // One line per row: name, a bar scaled between the lowest and highest score shown, the score.
+  const line=(n,sub,sc,lo,hi)=>`<div class="pr"><span class="pn">${esc(n)}${sub?` <span class="dim small">${esc(sub)}</span>`:''}</span><span class="pt"><i style="width:${hi>lo?Math.round(22+78*(sc-lo)/(hi-lo)):100}%"></i></span><b>${f1(sc)}</b></div>`;
+  const lines=(d,sub)=>{const v=d.map(x=>x.s),lo=Math.min(...v),hi=Math.max(...v);return `<div class="prs">${d.map(x=>line(x.n,sub(x),x.s,lo,hi)).join('')}</div>`};
+  const bars=(h,d)=>d.length>1?`<section class="pad"><h2>${h}</h2>${lines(d,x=>'×'+x.c)}</section>`:'';
+  // Either/or: which side scores higher, and by how much.
+  const split=(k,a,b)=>{const m=Object.fromEntries(by(w=>w[k]).map(x=>[x.n,x])),x=m[a[0]],y=m[b[0]];if(!x||!y)return '';const d=Math.max(-1,Math.min(1,(y.s-x.s)/3)),w=Math.round(Math.abs(d)*50);
+    return `<div class="sp"><span class="${d<0?'on':''}">${a[1]} <b>${f1(x.s)}</b></span><span class="st"><i style="width:${Math.max(w,3)}%;${d<0?'right:50%':'left:50%'}"></i></span><span class="${d>0?'on':''}"><b>${f1(y.s)}</b> ${b[1]}</span></div>`};
+  const sty=[split('body',['light','Light'],['bold','Bold']),split('fruit',['fruity','Fruity'],['earthy','Earthy']),split('feel',['crisp','Crisp'],['smooth','Smooth'])].join('');
   const top=a=>a.sort((x,y)=>y.s-x.s||y.c-x.c).slice(0,6),band=p=>p<15?'Under $15':p<30?'$15 to $29':p<60?'$30 to $59':'$60 and up',pr=by(w=>(w.price||w.market)>0&&band(w.price||w.market)),ord=['Under $15','$15 to $29','$30 to $59','$60 and up'];
   const g=top(by(w=>w.grape)),lead=g.find(x=>x.c>1)||g[0];
   return head('Palate',`<h2 style="margin-top:14px">${lead?`${esc(lead.n)} is your best bet`:`${r.length} wines ranked`}</h2><div class="fig"><div><strong>${r.length}</strong>ranked</div><div><strong>${new Set(r.map(w=>w.region).filter(Boolean)).size}</strong>regions</div><div><strong>${r.filter(w=>w.tier==='yes').length}</strong>second glasses</div></div>`)+
-  bars('Grapes by average score',g)+bars('Regions by average score',top(by(w=>w.region)))+bars('Styles by average score',top(by(w=>STY[w.style])))+value(r)+bars('Light or bold',top(by(w=>({light:'Light',medium:'Medium',bold:'Bold'})[w.body])))+bars('Fruity or earthy',top(by(w=>({fruity:'Fruity',earthy:'Earthy'})[w.fruit])))+bars('Crisp or smooth',top(by(w=>({crisp:'Crisp',smooth:'Smooth'})[w.feel])))+bars('Does spending more help?',pr.sort((a,b)=>ord.indexOf(a.n)-ord.indexOf(b.n)))}
+  (()=>{const dims=[['grape','Grapes',g],['region','Regions',top(by(w=>w.region))],['style','Styles',top(by(w=>STY[w.style]))]].filter(x=>x[2].length>1);if(!dims.length)return '';const cur=dims.find(x=>x[0]===S.pal)||dims[0];
+    return `<section class="pad"><h2>Average score</h2>${dims.length>1?`<div class="chips wrap pc">${dims.map(x=>`<button class="chip" data-pal="${x[0]}" aria-pressed="${x===cur}">${x[1]}</button>`).join('')}</div>`:`<p class="dim small" style="margin-top:6px">By ${cur[1].toLowerCase()}</p>`}${lines(cur[2],x=>'×'+x.c)}</section>`})()+
+  value(r,line)+(sty?`<section class="pad"><h2>Your style</h2><div class="sps">${sty}</div></section>`:'')+bars('Does spending more help?',pr.sort((a,b)=>ord.indexOf(a.n)-ord.indexOf(b.n)))}
 };
-const value=r=>{const v=r.filter(w=>has(sval(w,'deal'))&&sval(w,'deal')>=6).sort((a,b)=>b.score-a.score).slice(0,5);return v.length?`<section class="pad"><h2>Best value</h2><div class="bars">${v.map(w=>`<div class="bar"><div><span>${esc(title(w))} <span class="dim small">${SENSE[0][3][band(sval(w,'deal'))]}</span></span><span>${f1(w.score)}</span></div></div>`).join('')}</div></section>`:''};
+const value=(r,line)=>{const v=r.filter(w=>has(sval(w,'deal'))&&sval(w,'deal')>=6).sort((a,b)=>b.score-a.score).slice(0,5);if(!v.length)return '';const lo=Math.min(...v.map(w=>w.score)),hi=Math.max(...v.map(w=>w.score));return `<section class="pad"><h2>Best value</h2><div class="prs wrap">${v.map(w=>line(title(w),SENSE[0][3][band(sval(w,'deal'))],w.score,v.length>1?lo:0,v.length>1?hi:10)).join('')}</div></section>`};
 // Share cards are drawn on a canvas: no outside images, so the picture can always be saved.
 const COL={red:'#d13a63',white:'#e6c84a',rose:'#f59c93',sparkling:'#e6c84a',orange:'#ec9440',sweet:'#b8703a'};
 async function card(id){try{await document.fonts.load("800 60px 'JetBrains Mono'")}catch{}
@@ -324,6 +333,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   else if(d.s==='copylink')navigator.clipboard.writeText(s.url).then(()=>say('Link copied'),()=>{$('#i-url').select();say('Select the link and copy it')})
   else if(d.s==='sharelink')navigator.share({title:'Second Glass',text:'Join me on Second Glass',url:s.url}).catch(()=>{})
   else if(d.act==='copy')navigator.clipboard.writeText(ranked(mine).map(w=>`${w.no}. ${title(w)} (${f1(w.score)})${sub(w)?' – '+sub(w):''}`).join('\n')).then(()=>say('Copied your list'),()=>say("Copying isn't allowed here"))
+  else if(d.pal){S.pal=d.pal;const y=scrollY;draw();scrollTo(0,y)}
   else if(d.style!=null){S.style=d.style;b.parentNode.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));rows()}
   else if(d.open){sheet({step:'detail',id:d.open});enrich(d.open)}
   else if(d.friend)sheet({step:'friend',id:d.friend})
