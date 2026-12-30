@@ -16,6 +16,7 @@
 *{box-sizing:border-box;min-width:0}html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:500 15px/1.5 'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:-.02em;overflow-x:clip;-webkit-font-smoothing:antialiased}
 h1,h2,h3{margin:0;line-height:1.15;text-wrap:balance}
+p{text-wrap:pretty}.row b,.pn,.mid p,.empty p,.hello p,.pick b{text-wrap:balance}
 h1{font-size:24px;font-weight:800;letter-spacing:-.04em;display:flex;align-items:center;gap:10px}
 h2{font-size:18px;font-weight:700;letter-spacing:-.03em}h3{font-size:16px;font-weight:700}
 /* the // mark: page titles, sheet titles and section labels only */
@@ -68,7 +69,7 @@ input:focus,textarea:focus,select:focus{outline:0;border-color:var(--ink)}
 .row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:14px;align-items:center;width:100%;padding:14px 18px;border-bottom:1px solid var(--line)}.row:not(.n) .sc{order:3}
 .row.n{grid-template-columns:44px minmax(0,1fr) auto}
 .acts{display:flex;gap:6px}.chip.ic{width:44px;padding:0}.chip.ic .ph{width:20px;height:20px}
-.row b{display:block;line-height:1.3;overflow-wrap:anywhere}.row .no{font-weight:700;font-size:14px;color:var(--dim);text-align:center;font-variant-numeric:tabular-nums}
+.row b{display:block;line-height:1.3;overflow-wrap:break-word}.row .no{font-weight:700;font-size:14px;color:var(--dim);text-align:center;font-variant-numeric:tabular-nums}
 .empty{text-align:center;padding:44px 28px;display:grid;justify-items:center;gap:14px}
 .ask{background:var(--soft);margin:8px 18px 0;border-radius:16px;padding:18px;display:grid;gap:12px}
 .ask .alt{background:var(--bg)}
