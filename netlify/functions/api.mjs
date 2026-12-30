@@ -223,6 +223,7 @@ const text = (v, max) => (typeof v === "string" || typeof v === "number" ? Strin
 const number = (v, max) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n <= max ? n : ""; };
 const outOfTen = (v) => (v === "" || v == null || !Number.isFinite(+v) || +v < 0 || +v > 10 ? "" : Math.round(+v));
 const pick = (v, allowed) => (allowed.includes(v) ? v : "");
+const VIVINO_LABEL = /^https:\/\/images\.vivino\.com\/labels\/[\w-]{6,80}\.jpg$/;
 function cleanWine(w, id) {
   const out = {
     id,
@@ -257,6 +258,9 @@ function cleanWine(w, id) {
     vibes: Array.isArray(w.vibes) ? w.vibes.slice(0, 10).map((t) => text(t, 30)).filter(Boolean) : [],
   };
   if (["yes", "maybe", "no"].includes(w.tier) && Number.isFinite(+w.rank)) { out.tier = w.tier; out.rank = +w.rank; }
+  else if (w.queue === true) out.queue = true; // imported, had before, waiting to be ranked
+  // An imported wine can point at the person's own label scan on Vivino until the photo has been copied over.
+  if (!out.photo && VIVINO_LABEL.test(w.photoUrl || "")) out.photoUrl = w.photoUrl;
   if (!out.name) throw new Fail(400, "A wine needs a name.");
   return out;
 }
@@ -271,6 +275,67 @@ async function changeList(store, id, change) {
     if (res?.modified !== false) return wines;
   }
   throw new Fail(409, "Couldn't save just now. Try again.");
+}
+
+/* ---------- import ---------- */
+// Add many wines at once (from a Vivino export, read in the browser). Wines whose id is already on the list are skipped.
+async function importWines(req, me, store) {
+  const body = await req.json().catch(() => ({}));
+  const incoming = (Array.isArray(body.wines) ? body.wines : []).slice(0, 300);
+  let added = 0;
+  await changeList(store, me.id, (all) => {
+    const ids = new Set(all.map((w) => w.id));
+    const fresh = [];
+    for (const w of incoming) {
+      const id = text(w?.id, 64);
+      if (!/^[\w-]{1,64}$/.test(id) || ids.has(id) || all.length + fresh.length >= 3000) continue;
+      try { fresh.push(cleanWine({ ...w, tier: undefined, rank: undefined, photo: "" }, id)); ids.add(id); } catch {} // a wine without a name is dropped
+    }
+    added = fresh.length;
+    return [...all, ...fresh];
+  });
+  return json({ added });
+}
+
+// Remove every imported wine that is still waiting to be ranked.
+async function importClear(me, store) {
+  let removed = 0;
+  await changeList(store, me.id, (all) => { const keep = all.filter((w) => !(w.queue && !w.tier)); removed = all.length - keep.length; return keep; });
+  return json({ removed });
+}
+
+// Copy a few imported label photos from Vivino into this app's own storage, so they don't depend on Vivino later.
+async function importPhotos(req, me, store) {
+  const body = await req.json().catch(() => ({}));
+  const want = new Set((Array.isArray(body.ids) ? body.ids : []).slice(0, 4).map((v) => text(v, 64)));
+  const list = (await store.get("list/" + me.id, { type: "json" }))?.wines || [];
+  const todo = list.filter((w) => want.has(w.id) && !w.photo && VIVINO_LABEL.test(w.photoUrl || ""));
+  const done = {}, gone = [], failed = [];
+  await Promise.all(
+    todo.map(async (w) => {
+      try {
+        const res = await fetch(w.photoUrl, { signal: AbortSignal.timeout(8000) });
+        if (res.status === 403 || res.status === 404 || res.status === 410) return gone.push(w.id);
+        if (!res.ok) return failed.push(w.id);
+        const data = await res.arrayBuffer();
+        const head = new Uint8Array(data.slice(0, 2));
+        if (data.byteLength < 4 || data.byteLength > 3e6 || head[0] !== 0xff || head[1] !== 0xd8) return gone.push(w.id);
+        const id = randomUUID();
+        await store.set("photo/" + id, data, { metadata: { by: me.id } });
+        done[w.id] = id;
+      } catch { failed.push(w.id); }
+    })
+  );
+  if (Object.keys(done).length || gone.length) {
+    await changeList(store, me.id, (all) =>
+      all.map((w) => {
+        if (done[w.id] && !w.photo) { const { photoUrl, ...rest } = w; return { ...rest, photo: done[w.id] }; }
+        if (gone.includes(w.id)) { const { photoUrl, ...rest } = w; return rest; }
+        return w;
+      })
+    );
+  }
+  return json({ done, gone, failed });
 }
 
 // Wines a person has dismissed from "Favorites you haven't tried".
@@ -337,7 +402,8 @@ async function state(me, store) {
         const user = await store.get(key, { type: "json" });
         if (!user || !visible(id, user)) return null;
         const list = await store.get("list/" + id, { type: "json" });
-        return { id, name: user.name || "", wines: Array.isArray(list?.wines) ? list.wines : [], private: me.owner && user.private && id !== owner ? true : undefined };
+        const wines = Array.isArray(list?.wines) ? list.wines : [];
+        return { id, name: user.name || "", wines: id === me.id ? wines : wines.filter((w) => !w.queue), private: me.owner && user.private && id !== owner ? true : undefined };
       })
     )
   ).filter(Boolean);
@@ -466,6 +532,7 @@ export default async (req, ctx) => {
     if (route === "GET state") return await state(me, store);
     if (route === "POST photo") return await savePhoto(req, me, store);
     if (route === "POST ai") return await ask(arg, req, me, store);
+    if (route === "POST import") return arg === "photos" ? await importPhotos(req, me, store) : arg === "clear" ? await importClear(me, store) : await importWines(req, me, store);
     if (route === "POST hide") return await hide(req, me, store);
     if (route === "POST welcomed") return await welcomed(me, store);
     if (route === "POST feedback") return await sendFeedback(req, me, store);
