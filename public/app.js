@@ -83,8 +83,7 @@ taste(){if(mode==='wait')return head('Palate')+connecting();const r=ranked(mine)
   const top=a=>a.sort((x,y)=>y.s-x.s||y.c-x.c).slice(0,6),band=p=>p<15?'Under $15':p<30?'$15 to $29':p<60?'$30 to $59':'$60 and up',pr=by(w=>(w.price||w.market)>0&&band(w.price||w.market)),ord=['Under $15','$15 to $29','$30 to $59','$60 and up'];
   const g=top(by(w=>w.grape)),lead=g.find(x=>x.c>1)||g[0];
   return head('Palate',`<h2 style="margin-top:14px">${lead?`${esc(lead.n)} is your best bet`:`${r.length} wines ranked`}</h2><div class="fig"><div><strong>${r.length}</strong>ranked</div><div><strong>${new Set(r.map(w=>w.region).filter(Boolean)).size}</strong>regions</div><div><strong>${r.filter(w=>w.tier==='yes').length}</strong>second glasses</div></div>`)+
-  (()=>{const dims=[['grape','Grapes',g],['region','Regions',top(by(w=>w.region))],['style','Styles',top(by(w=>STY[w.style]))]].filter(x=>x[2].length>1);if(!dims.length)return '';const cur=dims.find(x=>x[0]===S.pal)||dims[0];
-    return `<section class="pad"><h2>Average score</h2>${dims.length>1?`<div class="chips wrap pc">${dims.map(x=>`<button class="chip" data-pal="${x[0]}" aria-pressed="${x===cur}">${x[1]}</button>`).join('')}</div>`:`<p class="dim small" style="margin-top:6px">By ${cur[1].toLowerCase()}</p>`}${lines(cur[2],x=>'×'+x.c)}</section>`})()+
+  bars('Grapes',g)+bars('Regions',top(by(w=>w.region)))+bars('Styles',top(by(w=>STY[w.style])))+
   value(r,line)+(sty?`<section class="pad"><h2>Your style</h2><div class="sps">${sty}</div></section>`:'')+bars('Does spending more help?',pr.sort((a,b)=>ord.indexOf(a.n)-ord.indexOf(b.n)))}
 };
 const value=(r,line)=>{const v=r.filter(w=>has(sval(w,'deal'))&&sval(w,'deal')>=6).sort((a,b)=>b.score-a.score).slice(0,5);if(!v.length)return '';const lo=Math.min(...v.map(w=>w.score)),hi=Math.max(...v.map(w=>w.score));return `<section class="pad"><h2>Best value</h2><div class="prs wrap">${v.map(w=>line(title(w),SENSE[0][3][band(sval(w,'deal'))],w.score,v.length>1?lo:0,v.length>1?hi:10)).join('')}</div></section>`};
@@ -333,7 +332,6 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   else if(d.s==='copylink')navigator.clipboard.writeText(s.url).then(()=>say('Link copied'),()=>{$('#i-url').select();say('Select the link and copy it')})
   else if(d.s==='sharelink')navigator.share({title:'Second Glass',text:'Join me on Second Glass',url:s.url}).catch(()=>{})
   else if(d.act==='copy')navigator.clipboard.writeText(ranked(mine).map(w=>`${w.no}. ${title(w)} (${f1(w.score)})${sub(w)?' – '+sub(w):''}`).join('\n')).then(()=>say('Copied your list'),()=>say("Copying isn't allowed here"))
-  else if(d.pal){S.pal=d.pal;const y=scrollY;draw();scrollTo(0,y)}
   else if(d.style!=null){S.style=d.style;b.parentNode.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));rows()}
   else if(d.open){sheet({step:'detail',id:d.open});enrich(d.open)}
   else if(d.friend)sheet({step:'friend',id:d.friend})
