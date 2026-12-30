@@ -25,6 +25,11 @@ a{color:var(--acc)}b{font-weight:700}
 button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:0;text-align:inherit}
 :focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .ph{width:1.25em;height:1.25em;fill:currentColor;flex:none}.ph.big{width:52px;height:52px;color:var(--acc)}
+.empty.wait{min-height:calc(100vh - 250px);min-height:calc(100svh - 250px);align-content:center;gap:22px}
+.pour{width:132px;height:132px;color:var(--ink);overflow:visible}.pour .lvl{fill:var(--wine);animation:fill 2.6s cubic-bezier(.2,.7,.3,1) both,slosh 1.8s linear infinite}
+@keyframes fill{from{transform:translateY(0)}to{transform:translateY(-106px)}}
+@keyframes slosh{from{translate:0 0}to{translate:-64px 0}}
+@media (prefers-reduced-motion:reduce){.pour .lvl{animation:none;transform:translateY(-90px)}}
 .logo{height:30px;width:auto;flex:none;fill:currentColor}.pour{fill:var(--pour)}
 .btn,.chip{display:inline-flex;align-items:center;justify-content:center;gap:8px;text-align:center}
 .btn{background:var(--wine);color:var(--on);border-radius:14px;min-height:50px;padding:0 20px;font-weight:700}.btn[disabled],.chip[disabled]{opacity:.5}

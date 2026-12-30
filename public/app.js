@@ -62,7 +62,9 @@ let tt;function say(msg,act,fn){toast.innerHTML=`<span>${esc(msg)}</span>${act?`
 const oops=()=>say("That didn't save. Check your connection and try again.");
 
 /* ---------- screens ---------- */
-const connecting=()=>`<div class="empty">${I('wine','big')}<p>${slow?'Still connecting to your list. Check your signal.':'Opening your list'}</p></div>`;
+// A glass that fills while the list opens.
+const POUR=`<svg class="pour" viewBox="0 0 256 256" aria-hidden="true"><defs><clipPath id="bowl"><path d="M80 32H176L197.6 105.9C203.5 126 197.5 147.8 182.5 162.5A79.8 79.8 0 0 1 73.5 162.5C58.5 147.8 52.5 126 58.4 105.9Z"/></clipPath></defs><g clip-path="url(#bowl)"><path class="lvl" d="M-40 196q32-10 64 0t64 0 64 0 64 0 64 0 64 0V420H-40Z"/></g><g fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M80 32H176L197.6 105.9C203.5 126 197.5 147.8 182.5 162.5A79.8 79.8 0 0 1 73.5 162.5C58.5 147.8 52.5 126 58.4 105.9Z"/><path d="M128 184V240M88 240H168"/></g></svg>`;
+const connecting=()=>`<div class="empty wait" role="status">${POUR}<p>${slow?'Still connecting to your list. Check your signal.':'Opening your list'}</p></div>`;
 const rowsHTML=ws=>ws.map(w=>`<button class="row" data-open="${esc(w.id)}"><span class="no">${w.no}</span>${glass(w,f1(w.score))}<span><b>${esc(title(w))}</b>${under(w)}</span></button>`).join('');
 function filtered(){const q=S.q.trim().toLowerCase();let r=ranked(mine).filter(w=>(!S.style||w.style===S.style)&&(!q||[w.name,w.producer,w.grape,w.region,w.vintage,w.note,...(w.tags||[])].join(' ').toLowerCase().includes(q)));
   if(S.sort==='new')r.sort((a,b)=>(b.date||'').localeCompare(a.date||'')||b.at-a.at);if(S.sort==='price')r.sort((a,b)=>(a.price||a.market||1e9)-(b.price||b.market||1e9));return r}
